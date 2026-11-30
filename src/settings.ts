@@ -9,6 +9,7 @@ export type RangeKey =
   | "all"
   | "custom";
 export type CardRatio = "9:16" | "4:5" | "1:1";
+export type CardStyle = "classic" | "receipt";
 
 export interface ViewConfig {
   dailyGoal: number;
@@ -20,6 +21,7 @@ export interface ViewConfig {
   customRange: { start: Date; end: Date } | null;
   card: {
     year: number;
+    style: CardStyle;
     ratio: CardRatio;
     palette: string;
     blocks: Record<string, boolean>;
@@ -42,6 +44,7 @@ export function createDefaultViewConfig(): ViewConfig {
     customRange: null,
     card: {
       year: new Date().getFullYear(),
+      style: "classic",
       ratio: "9:16",
       palette: "midnight",
       blocks: {

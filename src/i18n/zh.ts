@@ -299,6 +299,10 @@ const zh = {
   "Share card": "分享卡",
   "The layout engine drops modules that do not fit":
     "排版引擎会舍弃放不下的模块",
+  Style: "样式",
+  Classic: "经典",
+  Receipt: "小票",
+  "Same numbers, a different layout": "同一份数据，换一种版式",
   Ratio: "画幅",
   "9:16 story": "9:16 竖版",
   "4:5 post": "4:5 海报",

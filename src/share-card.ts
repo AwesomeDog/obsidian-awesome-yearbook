@@ -7,6 +7,9 @@ import type { YearbookModel } from "./yearbook";
    palettes and sizes. Nothing here reads the app theme. */
 const CARD_FONT =
   '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,Inter,sans-serif';
+/* The receipt style prints in a typewriter face; CJK falls through to the
+   card font, which no monospace face carries. */
+const RECEIPT_FONT = `"SF Mono",Menlo,Consolas,"Liberation Mono",${CARD_FONT}`;
 
 export const CARD_RATIOS: Record<
   "9:16" | "4:5" | "1:1",
@@ -61,6 +64,7 @@ export const CARD_PALETTES: CardPalette[] = [
 ];
 
 export interface CardOptions {
+  style?: "classic" | "receipt";
   ratio?: keyof typeof CARD_RATIOS;
   palette?: string;
   blocks?: Record<string, boolean>;
@@ -130,6 +134,7 @@ interface TextStyle {
   weight?: number;
   align?: CanvasTextAlign;
   spacing?: number;
+  font?: string;
 }
 function drawText(
   ctx: CanvasRenderingContext2D,
@@ -139,7 +144,7 @@ function drawText(
   style: TextStyle,
 ): void {
   ctx.save();
-  ctx.font = `${style.weight ?? 400} ${style.size}px ${CARD_FONT}`;
+  ctx.font = `${style.weight ?? 400} ${style.size}px ${style.font ?? CARD_FONT}`;
   ctx.fillStyle = style.color;
   ctx.textAlign = style.align ?? "left";
   ctx.textBaseline = "alphabetic";
@@ -153,9 +158,10 @@ function measureText(
   size: number,
   weight: number,
   spacing?: number,
+  font = CARD_FONT,
 ): number {
   ctx.save();
-  ctx.font = `${weight} ${size}px ${CARD_FONT}`;
+  ctx.font = `${weight} ${size}px ${font}`;
   if (spacing) letterSpacing(ctx, spacing);
   const width = ctx.measureText(value).width;
   ctx.restore();
@@ -846,6 +852,317 @@ const PRIORITY = [
 ];
 const ALWAYS = ["header", "hero", "stats"];
 
+/* ---------- receipt style ----------------------------------------------- */
+/* Same data and the same module switches as the classic card, printed as a
+   till receipt: one line per number, the total at the bottom and the year's
+   writing days as the barcode. */
+
+/** Cuts a value that would run into its label, ending it with an ellipsis.
+    A closing 》 survives the cut, so a title still reads as a title. */
+function clip(
+  ctx: CanvasRenderingContext2D,
+  value: string,
+  maxWidth: number,
+  size: number,
+  weight: number,
+): string {
+  const fits = (text: string) =>
+    measureText(ctx, text, size, weight, 0, RECEIPT_FONT) <= maxWidth;
+  if (fits(value)) return value;
+  const close = value.endsWith("》") ? "》" : "";
+  const body = value.slice(0, value.length - close.length);
+  for (let cut = body.length - 1; cut > 0; cut--)
+    if (fits(`${body.slice(0, cut)}…${close}`))
+      return `${body.slice(0, cut)}…${close}`;
+  return "…";
+}
+
+/** A sheet with torn, zigzag top and bottom edges. */
+function receiptPaper(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  theme: CardTheme,
+): void {
+  const tooth = 12;
+  const count = Math.round(width / 26);
+  const step = width / count;
+  ctx.beginPath();
+  ctx.moveTo(x, y + tooth);
+  for (let i = 0; i < count; i++) {
+    ctx.lineTo(x + step * (i + 0.5), y);
+    ctx.lineTo(x + step * (i + 1), y + tooth);
+  }
+  ctx.lineTo(x + width, y + height - tooth);
+  for (let i = count - 1; i >= 0; i--) {
+    ctx.lineTo(x + step * (i + 0.5), y + height);
+    ctx.lineTo(x + step * i, y + height - tooth);
+  }
+  ctx.closePath();
+  ctx.fillStyle = theme.panel;
+  ctx.fill();
+  ctx.strokeStyle = theme.stroke;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
+/** Every day of the year is a slot; the days with words are the bars. */
+function barcode(
+  ctx: CanvasRenderingContext2D,
+  model: YearbookModel,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  theme: CardTheme,
+): void {
+  const day = 86400000;
+  const start = new Date(model.year, 0, 1).getTime();
+  const slots = Math.round(
+    (new Date(model.year + 1, 0, 1).getTime() - start) / day,
+  );
+  const step = width / slots;
+  const positive = model.days
+    .map((item) => item.words)
+    .filter((value) => value > 0)
+    .sort((a, b) => a - b);
+  const quantile = (ratio: number) =>
+    positive[Math.floor(positive.length * ratio)] || 1;
+  ctx.save();
+  ctx.fillStyle = theme.text;
+  /* Guard bars, as on a real barcode, frame the year. */
+  ctx.fillRect(x - 10, y, 3, height + 10);
+  ctx.fillRect(x + width + 7, y, 3, height + 10);
+  model.days.forEach((item) => {
+    if (item.words <= 0) return;
+    const slot = Math.round((item.date.getTime() - start) / day);
+    ctx.globalAlpha =
+      item.words < quantile(0.25)
+        ? 0.3
+        : item.words < quantile(0.5)
+          ? 0.52
+          : item.words < quantile(0.8)
+            ? 0.76
+            : 1;
+    ctx.fillRect(x + slot * step, y, Math.max(1, step * 0.8), height);
+  });
+  ctx.restore();
+}
+
+interface ReceiptRow {
+  /** The module it belongs to, which also sets its priority. */
+  key: string;
+  height: number;
+  draw: (y: number) => void;
+}
+
+function drawReceipt(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  top: number,
+  available: number,
+  blocks: Record<string, boolean>,
+  data: CardData,
+  theme: CardTheme,
+): void {
+  const paperWidth = Math.min(width - 160, 780);
+  const paperX = (width - paperWidth) / 2;
+  const inset = 52;
+  const x = paperX + inset;
+  const w = paperWidth - inset * 2;
+  const mono = (style: TextStyle): TextStyle => ({
+    ...style,
+    font: RECEIPT_FONT,
+  });
+  const model = data.model;
+
+  const rule = (key: string): ReceiptRow => ({
+    key,
+    height: 36,
+    draw(y) {
+      ctx.fillStyle = theme.faint;
+      for (let dx = 0; dx < w; dx += 18) ctx.fillRect(x + dx, y + 17, 10, 2);
+    },
+  });
+  /* Label left, value right, dot leaders in between. */
+  const item = (key: string, label: string, value: string): ReceiptRow => ({
+    key,
+    height: 52,
+    draw(y) {
+      const base = y + 36;
+      drawText(ctx, label, x, base, mono({ size: 24, color: theme.muted }));
+      const labelWidth = measureText(ctx, label, 24, 400, 0, RECEIPT_FONT);
+      const shown = clip(ctx, value, w - labelWidth - 48, 26, 700);
+      const valueWidth = measureText(ctx, shown, 26, 700, 0, RECEIPT_FONT);
+      drawText(
+        ctx,
+        shown,
+        x + w,
+        base,
+        mono({ size: 26, weight: 700, color: theme.text, align: "right" }),
+      );
+      ctx.fillStyle = theme.faint;
+      for (let dx = x + labelWidth + 14; dx < x + w - valueWidth - 14; dx += 12)
+        ctx.fillRect(dx, base - 5, 3, 3);
+    },
+  });
+
+  const rows: ReceiptRow[] = [
+    {
+      key: "header",
+      height: 150,
+      draw(y) {
+        drawProjectIcon(ctx, x + w / 2 - 24, y, 48, theme.accent);
+        drawText(
+          ctx,
+          `${t("YEARBOOK")} · ${model.year}`,
+          x + w / 2,
+          y + 100,
+          mono({
+            size: 38,
+            weight: 800,
+            color: theme.text,
+            align: "center",
+            spacing: 4,
+          }),
+        );
+        if (data.vaultName)
+          drawText(
+            ctx,
+            data.vaultName,
+            x + w / 2,
+            y + 138,
+            mono({ size: 22, color: theme.muted, align: "center" }),
+          );
+      },
+    },
+    rule("header"),
+    item(
+      "stats",
+      t("Notes created"),
+      `${model.createdNotes.length} ${t("notes")}`,
+    ),
+    item("stats", t("Modification days"), `${model.modifiedDays} ${t("days")}`),
+    item("stats", t("Longest streak"), `${model.longestStreak} ${t("days")}`),
+  ];
+  if (model.peakHour !== null)
+    rows.push(
+      item("duo", t("Busiest modification hour"), `${model.peakHour}:00`),
+    );
+  if (data.star)
+    rows.push(item("duo", t("Note of the year"), `《${data.star.title}》`));
+  if (data.tags.length)
+    rows.push(
+      item(
+        "topics",
+        t("Topics of the year"),
+        data.tags.map((name) => `#${name}`).join(" "),
+      ),
+    );
+  if (data.word)
+    rows.push(
+      item(
+        "words",
+        t("Your catchphrase"),
+        `「${data.word.text}」× ${data.word.count}`,
+      ),
+    );
+  if ((model.monthlyWords[Math.max(0, model.topMonth - 1)] ?? 0) > 0)
+    rows.push(item("closing", t("Top month"), monthName(model.topMonth)));
+  const silence = model.longestSilence?.days ?? 0;
+  if (silence > 0)
+    rows.push(
+      item("closing", t("The longest silence ran"), `${silence} ${t("days")}`),
+    );
+  rows.push(rule("hero"), {
+    key: "hero",
+    height: 200,
+    draw(y) {
+      drawHeadline(ctx, x, y + 40, w, data.handle, theme);
+      const number = formatNumber(model.wordCount);
+      const size = number.length > 7 ? 88 : 104;
+      drawText(
+        ctx,
+        number,
+        x,
+        y + 144,
+        mono({ size, weight: 800, color: theme.text, spacing: -2 }),
+      );
+      drawText(
+        ctx,
+        t("words"),
+        x + measureText(ctx, number, size, 800, -2, RECEIPT_FONT) + 16,
+        y + 140,
+        mono({ size: 36, weight: 700, color: theme.accent }),
+      );
+      let cursor = x;
+      if (data.yoy !== null) {
+        const change = `${data.yoy >= 0 ? "↑" : "↓"} ${Math.abs(data.yoy)}% ${t("vs")} ${model.year - 1} · `;
+        drawText(
+          ctx,
+          change,
+          cursor,
+          y + 188,
+          mono({ size: 24, weight: 700, color: theme.accent }),
+        );
+        cursor += measureText(ctx, change, 24, 700, 0, RECEIPT_FONT);
+      }
+      drawText(
+        ctx,
+        `≈ ${data.pages} ${t("pages")}`,
+        cursor,
+        y + 188,
+        mono({ size: 24, color: theme.muted }),
+      );
+    },
+  });
+  rows.push({
+    key: "heat",
+    height: 150,
+    draw(y) {
+      barcode(ctx, model, x + 10, y + 16, w - 20, 84, theme);
+      drawText(
+        ctx,
+        `${t("Heatmap")} · ${model.modifiedDays} ${t("days")}`,
+        x + w / 2,
+        y + 140,
+        mono({ size: 20, color: theme.faint, align: "center", spacing: 2 }),
+      );
+    },
+  });
+
+  /* Same engine as the classic card: keep what fits by priority, print in
+     order, then let the lines breathe a little if there is room left. */
+  const pad = 52;
+  const room = available - pad * 2;
+  const shown = rows.filter(
+    (row) => ALWAYS.includes(row.key) || blocks[row.key] !== false,
+  );
+  const kept = new Set<ReceiptRow>();
+  let used = 0;
+  shown
+    .slice()
+    .sort((a, b) => PRIORITY.indexOf(a.key) - PRIORITY.indexOf(b.key))
+    .forEach((row) => {
+      if (used + row.height > room) return;
+      kept.add(row);
+      used += row.height;
+    });
+  const stretch = Math.min(1.3, room / Math.max(used, 1));
+  const paperHeight = used * stretch + pad * 2;
+  let y = top + (available - paperHeight) / 2;
+  receiptPaper(ctx, paperX, y, paperWidth, paperHeight, theme);
+  y += pad;
+  for (const row of shown) {
+    if (!kept.has(row)) continue;
+    const height = row.height * stretch;
+    row.draw(y + (height - row.height) / 2);
+    y += height;
+  }
+}
+
 export function drawShareCard(
   canvas: HTMLCanvasElement,
   model: YearbookModel,
@@ -904,30 +1221,37 @@ export function drawShareCard(
   const footHeight = Math.round(pad * 1.3) + 46;
   const available = height - pad - footHeight;
   const blocks = options.blocks ?? {};
-  const kept: string[] = [];
-  let usedHeight = 0;
-  for (const key of PRIORITY) {
-    const block = BLOCKS[key];
-    if (!block) continue;
-    if (!ALWAYS.includes(key) && blocks[key] === false) continue;
-    if (block.ready && !block.ready(data)) continue;
-    const next = usedHeight + block.height + (kept.length ? 22 : 0);
-    if (next <= available) {
-      kept.push(key);
-      usedHeight = next;
+  if (options.style === "receipt")
+    drawReceipt(ctx, width, pad, available, blocks, data, theme);
+  else {
+    const kept: string[] = [];
+    let usedHeight = 0;
+    for (const key of PRIORITY) {
+      const block = BLOCKS[key];
+      if (!block) continue;
+      if (!ALWAYS.includes(key) && blocks[key] === false) continue;
+      if (block.ready && !block.ready(data)) continue;
+      const next = usedHeight + block.height + (kept.length ? 22 : 0);
+      if (next <= available) {
+        kept.push(key);
+        usedHeight = next;
+      }
     }
-  }
-  const order = DRAW_ORDER.filter((key) => kept.includes(key));
-  const total = order.reduce((sum, key) => sum + (BLOCKS[key]?.height ?? 0), 0);
-  let gap = order.length > 1 ? (available - total) / (order.length - 1) : 0;
-  gap = Math.min(gap, 92);
-  const spent = total + gap * (order.length - 1);
-  let y = pad + Math.max(0, (available - spent) / 2);
-  for (const key of order) {
-    const block = BLOCKS[key];
-    if (!block) continue;
-    block.draw(ctx, pad, y, width - pad * 2, block.height, data, theme);
-    y += block.height + gap;
+    const order = DRAW_ORDER.filter((key) => kept.includes(key));
+    const total = order.reduce(
+      (sum, key) => sum + (BLOCKS[key]?.height ?? 0),
+      0,
+    );
+    let gap = order.length > 1 ? (available - total) / (order.length - 1) : 0;
+    gap = Math.min(gap, 92);
+    const spent = total + gap * (order.length - 1);
+    let y = pad + Math.max(0, (available - spent) / 2);
+    for (const key of order) {
+      const block = BLOCKS[key];
+      if (!block) continue;
+      block.draw(ctx, pad, y, width - pad * 2, block.height, data, theme);
+      y += block.height + gap;
+    }
   }
 
   const footY = height - Math.round(pad * 0.82);

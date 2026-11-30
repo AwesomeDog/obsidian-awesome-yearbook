@@ -94,6 +94,7 @@ A pure-Canvas, **@2x high-resolution** image generator built for social media.
 
 | | |
 |---|---|
+| **Styles** | Classic cards · Receipt (a till receipt with your year as the barcode) |
 | **Aspect ratios** | `9:16` Stories · `4:5` Feed · `1:1` Square |
 | **Palettes** | Midnight · Rice Paper · Forest · Ember (decoupled from your UI theme) |
 | **Modules** | Header, hero number, full-year heatmap, stat cards, top-3 tags, golden hour + star note, catchphrase, closing line — **toggle any of them off** |

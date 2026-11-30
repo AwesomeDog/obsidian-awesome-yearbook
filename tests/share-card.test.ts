@@ -147,6 +147,53 @@ describe("share card privacy mode", () => {
   });
 });
 
+describe("receipt style", () => {
+  it("prints the same numbers as the classic card", () => {
+    const [canvas, drawn] = stubCanvas();
+    drawShareCard(canvas, model, {
+      style: "receipt",
+      vaultName: "Ada's Brain",
+    });
+    const text = drawn();
+    expect(text).toContain("1,200");
+    expect(text).toContain("Ada's Brain");
+    expect(text).toContain("#secret");
+    expect(text).toContain("《Diary》");
+  });
+
+  it("masks names in privacy mode and drops switched-off modules", () => {
+    const [canvas, drawn] = stubCanvas();
+    drawShareCard(canvas, model, {
+      style: "receipt",
+      privacy: true,
+      vaultName: "Ada's Brain",
+      blocks: { topics: false },
+    });
+    const text = drawn();
+    expect(text).toContain("***");
+    expect(text).not.toContain("Ada's Brain");
+    expect(text).not.toContain("Diary");
+    expect(text).not.toContain("quantum");
+    expect(text).not.toContain(t("Topics of the year"));
+  });
+
+  it("keeps the closing bracket on a title it has to cut", () => {
+    const [canvas, drawn] = stubCanvas();
+    drawShareCard(
+      canvas,
+      {
+        ...model,
+        representative: {
+          ...NOTE,
+          title: "Notes on the Analytical Engine and its consequences",
+        },
+      } as unknown as YearbookModel,
+      { style: "receipt" },
+    );
+    expect(drawn()).toMatch(/《Notes on[^|]*…》/);
+  });
+});
+
 /* The note title used to be cut at nine characters whatever its width. Each
    line is its own fillText, so the drawn strings give the lines back. */
 function starLines(title: string): string[] {

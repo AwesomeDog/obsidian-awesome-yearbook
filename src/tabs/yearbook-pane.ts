@@ -185,6 +185,7 @@ export function renderYearbookPane(ctx: PaneContext): HTMLElement {
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", t("Share card preview"));
   drawShareCard(canvas, model, {
+    style: config.card.style,
     ratio: config.card.ratio,
     palette: config.card.palette,
     blocks: config.card.blocks,
@@ -303,6 +304,23 @@ function buildCardPanel(config: ViewConfig): HTMLElement {
     t("Share card"),
     t("The layout engine drops modules that do not fit"),
   );
+  const styles = el("div", "segmented");
+  styles.setAttribute("role", "group");
+  styles.setAttribute("aria-label", t("Style"));
+  const styleLabels: Record<ViewConfig["card"]["style"], string> = {
+    classic: t("Classic"),
+    receipt: t("Receipt"),
+  };
+  (Object.keys(styleLabels) as ViewConfig["card"]["style"][]).forEach(
+    (style) => {
+      const button = el("button", undefined, styleLabels[style]);
+      button.type = "button";
+      button.dataset.cardStyle = style;
+      button.setAttribute("aria-pressed", String(config.card.style === style));
+      styles.append(button);
+    },
+  );
+
   const ratios = el("div", "segmented");
   ratios.setAttribute("role", "group");
   ratios.setAttribute("aria-label", t("Ratio"));
@@ -394,6 +412,7 @@ function buildCardPanel(config: ViewConfig): HTMLElement {
   actions.append(download, copyImage, copyText);
 
   panel.append(
+    settingItem(t("Style"), t("Same numbers, a different layout"), styles),
     settingItem(t("Ratio"), t("Pick the shape for the platform"), ratios),
     settingItem(
       t("Palette"),

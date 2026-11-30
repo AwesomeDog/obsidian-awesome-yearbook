@@ -772,6 +772,13 @@ export class YearbookView extends ItemView {
       this.showIssue(issue);
       return;
     }
+    const style =
+      target.closest<HTMLElement>("[data-card-style]")?.dataset.cardStyle;
+    if (style) {
+      this.config.card.style = style as ViewConfig["card"]["style"];
+      this.render();
+      return;
+    }
     const ratio = target.closest<HTMLElement>("[data-ratio]")?.dataset.ratio;
     if (ratio) {
       this.config.card.ratio = ratio as ViewConfig["card"]["ratio"];
