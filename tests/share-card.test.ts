@@ -194,6 +194,60 @@ describe("receipt style", () => {
   });
 });
 
+describe("magazine style", () => {
+  it("sets the same numbers as the classic card", () => {
+    const [canvas, drawn] = stubCanvas();
+    drawShareCard(canvas, model, {
+      style: "magazine",
+      vaultName: "Ada's Brain",
+    });
+    const text = drawn();
+    expect(text).toContain("1,200");
+    expect(text).toContain(t("This year, you wrote"));
+    expect(text).toContain("Ada's Brain");
+    expect(text).toContain("#secret");
+    expect(text).toContain("《Diary》");
+  });
+
+  it("masks names and drops switched-off modules", () => {
+    const [canvas, drawn] = stubCanvas();
+    drawShareCard(canvas, model, {
+      style: "magazine",
+      privacy: true,
+      vaultName: "Ada's Brain",
+      blocks: { topics: false, duo: false },
+    });
+    const text = drawn();
+    expect(text).toContain("***");
+    expect(text).not.toContain("Ada's Brain");
+    expect(text).not.toContain("#secret");
+    expect(text).not.toContain("Diary");
+    expect(text).not.toContain("quantum");
+    expect(text).toContain("1,200");
+  });
+
+  it("keeps the essentials on every ratio", () => {
+    for (const ratio of ["9:16", "4:5", "1:1"] as const) {
+      const [canvas, drawn] = stubCanvas();
+      drawShareCard(canvas, model, { style: "magazine", ratio });
+      expect(drawn()).toContain("1,200");
+      expect(drawn()).toContain(t("Notes created"));
+      expect(drawn()).toContain(t("YEARBOOK"));
+    }
+  });
+
+  it("writes the handle into the headline", () => {
+    const [canvas, drawn] = stubCanvas();
+    drawShareCard(canvas, model, {
+      style: "magazine",
+      handle: "@ada",
+      privacy: true,
+    });
+    expect(drawn()).toContain("@ada");
+    expect(drawn()).not.toContain("@@");
+  });
+});
+
 /* The note title used to be cut at nine characters whatever its width. Each
    line is its own fillText, so the drawn strings give the lines back. */
 function starLines(title: string): string[] {

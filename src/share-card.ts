@@ -64,7 +64,7 @@ export const CARD_PALETTES: CardPalette[] = [
 ];
 
 export interface CardOptions {
-  style?: "classic" | "receipt";
+  style?: "classic" | "receipt" | "magazine";
   ratio?: keyof typeof CARD_RATIOS;
   palette?: string;
   blocks?: Record<string, boolean>;
@@ -865,9 +865,10 @@ function clip(
   maxWidth: number,
   size: number,
   weight: number,
+  font = RECEIPT_FONT,
 ): string {
   const fits = (text: string) =>
-    measureText(ctx, text, size, weight, 0, RECEIPT_FONT) <= maxWidth;
+    measureText(ctx, text, size, weight, 0, font) <= maxWidth;
   if (fits(value)) return value;
   const close = value.endsWith("》") ? "》" : "";
   const body = value.slice(0, value.length - close.length);
@@ -1163,6 +1164,261 @@ function drawReceipt(
   }
 }
 
+/* ---------- magazine style ---------------------------------------------- */
+/* Same data and the same module switches, set as a magazine cover: a ruled
+   grid, the year as cover artwork behind the headline, the rest of the numbers
+   as a contents list, and the three essentials in a footer strip. */
+interface CoverRow {
+  key: string;
+  height: number;
+  draw: (y: number) => void;
+}
+
+function drawCover(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  pad: number,
+  available: number,
+  blocks: Record<string, boolean>,
+  data: CardData,
+  theme: CardTheme,
+): void {
+  const x = pad;
+  const w = width - pad * 2;
+  const right = x + w;
+  const model = data.model;
+
+  ctx.save();
+  ctx.strokeStyle = theme.stroke;
+  ctx.lineWidth = 1.5;
+  for (let column = 1; column < 4; column++) {
+    const gx = x + (w * column) / 4;
+    ctx.beginPath();
+    ctx.moveTo(gx, pad);
+    ctx.lineTo(gx, pad + available);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const underline = (y: number): void => {
+    ctx.strokeStyle = theme.stroke;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y);
+    ctx.lineTo(right - 8, y);
+    ctx.stroke();
+  };
+  /** A contents line: small spaced label, big value, then a hairline. */
+  const line = (key: string, label: string, value: string): CoverRow => ({
+    key,
+    height: 86,
+    draw(y) {
+      drawText(ctx, label, x + 8, y + 32, {
+        size: 22,
+        weight: 600,
+        color: theme.faint,
+        spacing: 2,
+      });
+      const labelWidth = measureText(ctx, label, 22, 600, 2);
+      const shown = clip(ctx, value, w - labelWidth - 56, 40, 700, CARD_FONT);
+      drawText(ctx, shown, right - 8, y + 40, {
+        size: 40,
+        weight: 700,
+        color: theme.text,
+        align: "right",
+      });
+      underline(y + 66);
+    },
+  });
+
+  const rows: CoverRow[] = [
+    {
+      key: "header",
+      height: 132,
+      draw(y) {
+        drawProjectIcon(ctx, right - 56, y + 4, 56, theme.accent);
+        drawText(ctx, t("YEARBOOK"), x + 8, y + 30, {
+          size: 20,
+          weight: 600,
+          color: theme.faint,
+          spacing: 5,
+        });
+        drawText(ctx, data.vaultName, x + 8, y + 62, {
+          size: 26,
+          color: theme.muted,
+        });
+        drawText(ctx, String(model.year), right - 8, y + 110, {
+          size: 44,
+          weight: 800,
+          color: theme.text,
+          align: "right",
+          spacing: -2,
+        });
+        underline(y + 120);
+      },
+    },
+    {
+      key: "hero",
+      height: 280,
+      draw(y) {
+        /* The year is artwork in the top right, clear of the headline and
+           the big number on the left. */
+        const year = String(model.year);
+        let yearSize = 160;
+        while (
+          yearSize > 100 &&
+          measureText(ctx, year, yearSize, 800, -6) > w * 0.32
+        )
+          yearSize -= 10;
+        ctx.save();
+        ctx.globalAlpha = 0.18;
+        drawText(ctx, year, right - 8, y + 140, {
+          size: yearSize,
+          weight: 800,
+          color: theme.accent,
+          align: "right",
+          spacing: -6,
+        });
+        ctx.restore();
+        drawHeadline(ctx, x + 8, y + 52, w, data.handle, theme);
+        const number = formatNumber(model.wordCount);
+        let size = number.length > 7 ? 116 : 148;
+        while (size > 64 && measureText(ctx, number, size, 800, -4) > w * 0.7)
+          size -= 6;
+        drawText(ctx, number, x + 8, y + 180, {
+          size,
+          weight: 800,
+          color: theme.text,
+          spacing: -4,
+        });
+        drawText(
+          ctx,
+          t("words"),
+          x + 8 + measureText(ctx, number, size, 800, -4) + 16,
+          y + 176,
+          { size: 40, weight: 600, color: theme.accent },
+        );
+        const bits = [
+          `≈ ${data.pages} ${t("pages")}`,
+          `${t("Read time")} ${data.readHours} ${data.readHours === 1 ? t("hour") : t("hours")}`,
+        ];
+        if (data.yoy !== null)
+          bits.unshift(
+            `${data.yoy >= 0 ? "↑" : "↓"} ${Math.abs(data.yoy)}% ${t("vs")} ${model.year - 1}`,
+          );
+        drawText(ctx, bits.join(" · "), x + 8, y + 232, {
+          size: 24,
+          color: theme.muted,
+        });
+      },
+    },
+    {
+      key: "heat",
+      height: 168,
+      draw(y) {
+        drawText(ctx, t("Heatmap"), x + 8, y + 28, {
+          size: 22,
+          weight: 600,
+          color: theme.faint,
+          spacing: 2,
+        });
+        drawText(ctx, `${model.modifiedDays} ${t("days")}`, right - 8, y + 28, {
+          size: 22,
+          color: theme.muted,
+          align: "right",
+        });
+        miniHeat(ctx, model.days, x + 8, y + 48, w - 16, 96, theme);
+        underline(y + 156);
+      },
+    },
+  ];
+  if (data.tags.length)
+    rows.push(
+      line(
+        "topics",
+        t("Topics of the year"),
+        data.tags.map((name) => `#${name}`).join(" "),
+      ),
+    );
+  if (model.peakHour !== null)
+    rows.push(
+      line("duo", t("Busiest modification hour"), `${model.peakHour}:00`),
+    );
+  if (data.star)
+    rows.push(line("duo", t("Note of the year"), `《${data.star.title}》`));
+  if (data.word)
+    rows.push(
+      line(
+        "words",
+        t("Your catchphrase"),
+        `「${data.word.text}」 ${data.word.count} ${t("times")}`,
+      ),
+    );
+  if ((model.monthlyWords[Math.max(0, model.topMonth - 1)] ?? 0) > 0)
+    rows.push(line("closing", t("Top month"), monthName(model.topMonth)));
+  const silence = model.longestSilence?.days ?? 0;
+  if (silence > 0)
+    rows.push(
+      line("closing", t("The longest silence ran"), `${silence} ${t("days")}`),
+    );
+  rows.push({
+    key: "stats",
+    height: 150,
+    draw(y) {
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y + 8);
+      ctx.lineTo(right - 8, y + 8);
+      ctx.stroke();
+      (
+        [
+          [t("Notes created"), `${model.createdNotes.length} ${t("notes")}`],
+          [t("Modification days"), `${model.modifiedDays} ${t("days")}`],
+          [t("Longest streak"), `${model.longestStreak} ${t("days")}`],
+        ] as [string, string][]
+      ).forEach(([label, value], index) => {
+        const cx = x + 8 + (index * (w - 16)) / 3;
+        drawText(ctx, value, cx, y + 80, {
+          size: 44,
+          weight: 700,
+          color: theme.text,
+        });
+        drawText(ctx, label, cx, y + 116, {
+          size: 22,
+          color: theme.muted,
+        });
+      });
+    },
+  });
+
+  /* The same keep-by-priority engine as the other two styles, then the
+     leftovers become the leading between the rows. */
+  const shown = rows.filter(
+    (row) => ALWAYS.includes(row.key) || blocks[row.key] !== false,
+  );
+  const kept = new Set<CoverRow>();
+  let used = 0;
+  shown
+    .slice()
+    .sort((a, b) => PRIORITY.indexOf(a.key) - PRIORITY.indexOf(b.key))
+    .forEach((row) => {
+      if (used + row.height > available) return;
+      kept.add(row);
+      used += row.height;
+    });
+  const order = shown.filter((row) => kept.has(row));
+  const gap =
+    order.length > 1
+      ? Math.min(56, (available - used) / (order.length - 1))
+      : 0;
+  let y = pad + Math.max(0, (available - used - gap * (order.length - 1)) / 2);
+  for (const row of order) {
+    row.draw(y);
+    y += row.height + gap;
+  }
+}
+
 export function drawShareCard(
   canvas: HTMLCanvasElement,
   model: YearbookModel,
@@ -1223,6 +1479,8 @@ export function drawShareCard(
   const blocks = options.blocks ?? {};
   if (options.style === "receipt")
     drawReceipt(ctx, width, pad, available, blocks, data, theme);
+  else if (options.style === "magazine")
+    drawCover(ctx, width, pad, available, blocks, data, theme);
   else {
     const kept: string[] = [];
     let usedHeight = 0;

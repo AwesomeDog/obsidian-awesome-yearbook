@@ -310,6 +310,7 @@ function buildCardPanel(config: ViewConfig): HTMLElement {
   const styleLabels: Record<ViewConfig["card"]["style"], string> = {
     classic: t("Classic"),
     receipt: t("Receipt"),
+    magazine: t("Magazine"),
   };
   (Object.keys(styleLabels) as ViewConfig["card"]["style"][]).forEach(
     (style) => {

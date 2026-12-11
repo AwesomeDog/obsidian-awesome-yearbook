@@ -302,6 +302,7 @@ const zh = {
   Style: "样式",
   Classic: "经典",
   Receipt: "小票",
+  Magazine: "杂志",
   "Same numbers, a different layout": "同一份数据，换一种版式",
   Ratio: "画幅",
   "9:16 story": "9:16 竖版",

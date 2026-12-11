@@ -9,7 +9,7 @@ export type RangeKey =
   | "all"
   | "custom";
 export type CardRatio = "9:16" | "4:5" | "1:1";
-export type CardStyle = "classic" | "receipt";
+export type CardStyle = "classic" | "receipt" | "magazine";
 
 export interface ViewConfig {
   dailyGoal: number;
